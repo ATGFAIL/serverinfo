@@ -1,5 +1,5 @@
 -- ServerInfo_Expanded_Scrolling_FullContrast.lua  (LocalScript)
--- เวอร์ชันแก้ไข: Background แยก Layer ไม่กระทบตัวหนังสือ (TextTransparency = 0) ใช้ ScrollingFrame
+-- เวอร์ชันแก้ไข: แสดง HWID (ถ้ามีจาก executor) และ Background แยก Layer ไม่กระทบตัวหนังสือ (TextTransparency = 0) ใช้ ScrollingFrame
 local Players = game:GetService("Players")
 local MarketplaceService = game:GetService("MarketplaceService")
 local TweenService = game:GetService("TweenService")
@@ -28,6 +28,54 @@ local function tryGetPrivateServerId()
 	local ok, id = pcall(function() return game.PrivateServerId end)
 	if ok and id and id ~= "" then return id end
 	return "N/A"
+end
+
+-- ===== HWID / Executor detection =====
+-- พยายามเรียก API หลายตัวที่ executor นิยมมีให้ (gethwid, get_hwid, getExecutorHWID, identifyexecutor, getexecutor)
+local function getExecutorHWID()
+	-- คืนค่า: hwid string และ source ชื่อฟังก์ชันที่ใช้ (หรือ nil)
+	local hwid = nil
+	local source = nil
+
+	-- try common names
+	local tryFuncs = {
+		{"gethwid", gethwid},
+		{"get_hwid", get_hwid},
+		{"getHWID", getHWID},
+		{"GetHWID", GetHWID},
+		-- some executors expose identifyexecutor/getexecutor (identifyexecutor often returns executor name, not hwid)
+		{"getexecutor", getexecutor},
+		{"identifyexecutor", identifyexecutor},
+	}
+
+	for _, entry in ipairs(tryFuncs) do
+		local name, fn = entry[1], entry[2]
+		if type(fn) == "function" then
+			local ok, res = pcall(fn)
+			if ok and res and tostring(res) ~= "" then
+				-- If the function returns something that looks like an HWID or identifier, keep it.
+				hwid = tostring(res)
+				source = name
+				break
+			end
+		end
+	end
+
+	-- some executors may store hwid in globals or files - attempt common global checks
+	if not hwid then
+		-- example: some users manually set a global variable
+		if _G and _G.HWID then
+			hwid = tostring(_G.HWID)
+			source = "_G.HWID"
+		end
+	end
+
+	-- final fallback
+	if not hwid then
+		return "UNKNOWN", nil
+	else
+		return hwid, source
+	end
 end
 
 -- ========== UI (UiToLua style) ==========
@@ -198,6 +246,8 @@ addRow("Platform Info", "LOADING")
 addRow("Server Region", "N/A")
 addRow("Active Scripts (est.)", "N/A")
 addRow("Players (names)", "N/A")
+-- <-- เพิ่มแถว HWID (executor) ตรงนี้
+addRow("HWID (executor)", "N/A")
 
 -- Close button (ensure visible text)
 local CloseBtn = Instance.new("TextButton", Frame)
@@ -323,6 +373,18 @@ end)
 
 -- update loop
 spawn(function()
+	-- initial HWID set (try once at start)
+	local hwidVal, hwidSource = getExecutorHWID()
+	if hwidVal and hwidVal ~= "UNKNOWN" then
+		if hwidSource then
+			rows["HWID (executor)"].value.Text = tostring(hwidVal) .. "  (src: " .. tostring(hwidSource) .. ")"
+		else
+			rows["HWID (executor)"].value.Text = tostring(hwidVal)
+		end
+	else
+		rows["HWID (executor)"].value.Text = "N/A"
+	end
+
 	while screenGui and screenGui.Parent do
 		local count = #Players:GetPlayers()
 		rows["Player Count"].value.Text = tostring(count) .. " Player(s)"
